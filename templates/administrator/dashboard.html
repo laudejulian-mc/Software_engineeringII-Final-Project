@@ -1,0 +1,201 @@
+{% extends "administrator/base.html" %}
+{% load static %}
+
+{% block title %}Admin Dashboard{% endblock %}
+{% block nav_dashboard %}active-nav{% endblock %}
+{% block page_title %}Dashboard{% endblock %}
+
+{% block content %}
+<!-- Leaflet CSS/JS + MarkerCluster -->
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css" />
+<link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css" />
+<script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster-src.js"></script>
+
+<div class="bg-white p-6 rounded-2xl shadow-lg mb-6 relative">
+  <!-- Header -->
+  <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between mb-4 gap-3">
+    <div>
+      <h2 class="text-lg font-semibold">GIS Dashboard — Tasks (Biliran)</h2>
+      <p class="text-sm text-gray-600">
+        Click the map to find nearest tasks (Haversine + KD-Tree). Toggle layers or view the legend below.
+      </p>
+    </div>
+    <div class="flex gap-3 items-end">
+      <div>
+        <label class="text-sm block">Nearest count (N)</label>
+        <input id="nearestCount" type="number" min="1" max="50" value="5" class="border rounded px-2 py-1 w-20">
+      </div>
+      <button id="clearHighlights" class="px-3 py-2 bg-gray-200 rounded hover:bg-gray-300">Clear highlights</button>
+    </div>
+  </div>
+
+  <!-- Grid Layout -->
+  <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+    <!-- Map Column -->
+    <div class="lg:col-span-10">
+      <div id="map" style="height: 500px; width: 100%;" class="rounded-lg shadow-inner border border-gray-300"></div>
+    </div>
+
+    <!-- Sidebar (Legend + Nearest Tasks) -->
+    <div class="lg:col-span-2 space-y-4">
+      <!-- Legend -->
+      <div id="legend" class="bg-gray-50 p-4 rounded-lg border border-gray-300 shadow-sm">
+        <h3 class="font-semibold text-gray-700 mb-2">Map Legend</h3>
+        <ul class="space-y-1 text-sm text-gray-700">
+          <li class="flex items-center"><span class="legend-dot" style="background:#f59e0b;"></span> Pending</li>
+          <li class="flex items-center"><span class="legend-dot" style="background:#3b82f6;"></span> In Progress</li>
+          <li class="flex items-center"><span class="legend-dot" style="background:#10b981;"></span> Completed</li>
+          <li class="flex items-center"><span class="legend-dot" style="background:#ef4444;"></span> Delayed</li>
+          <li class="flex items-center"><span class="legend-line" style="border-color:#22c55e;"></span> Biliran Island Boundary</li>
+          <li class="flex items-center"><span class="legend-dot" style="background:#d97706;"></span> Nearest Task Highlight</li>
+        </ul>
+      </div>
+
+      <!-- Nearest Tasks -->
+      <div id="nearestResults" class="bg-gray-50 p-4 rounded-lg border border-gray-300 shadow-sm text-sm text-gray-800">
+        <p class="text-gray-500 italic">Click on the map to view nearest tasks...</p>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Leaflet JS logic (unchanged from your version) -->
+<script>
+const TASKS = JSON.parse('{{ tasks_json|escapejs }}');
+const BILIRAN_CENTER = [11.55, 124.47];
+const map = L.map('map', { preferCanvas: true }).setView(BILIRAN_CENTER, 11.5);
+
+// Base layers
+const osm = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  attribution: '&copy; OpenStreetMap contributors'
+}).addTo(map);
+const esriSat = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+  attribution: 'Tiles &copy; Esri'
+});
+
+// Biliran Polygon Boundary
+const biliranBoundary = L.polygon([
+  [11.67, 124.42],
+  [11.65, 124.52],
+  [11.56, 124.60],
+  [11.49, 124.56],
+  [11.47, 124.45],
+  [11.50, 124.39],
+  [11.57, 124.37],
+  [11.64, 124.39],
+], { color: '#22c55e', weight: 2, fillOpacity: 0.05 }).addTo(map);
+biliranBoundary.bindTooltip("Biliran Island");
+
+// Layers and markers
+const layers = { pending: L.markerClusterGroup(), in_progress: L.markerClusterGroup(), completed: L.markerClusterGroup(), delayed: L.markerClusterGroup() };
+const kdPoints = [];
+const statusColors = { pending: '#f59e0b', in_progress: '#3b82f6', completed: '#10b981', delayed: '#ef4444' };
+
+function coloredIcon(color) {
+  return L.divIcon({
+    html: `<div style="width:22px;height:22px;border-radius:50%;background:${color};
+            box-shadow:0 0 6px ${color};border:2px solid #fff;"></div>`,
+    className: '', iconSize: [22,22], iconAnchor: [11,11]
+  });
+}
+
+TASKS.forEach(task => {
+  if (task.latitude == null || task.longitude == null) return;
+  const lat = parseFloat(task.latitude), lng = parseFloat(task.longitude);
+  const status = task.status || 'pending';
+  const marker = L.marker([lat, lng], { icon: coloredIcon(statusColors[status] || '#374151') });
+  const popup = `
+    <div style="min-width:220px;">
+      <strong>${escapeHtml(task.title)}</strong><br/>
+      <small>${escapeHtml(task.project_title || '')}</small><br/>
+      <div style="margin-top:.3rem;">${escapeHtml(task.description || '').slice(0,200)}</div>
+      <div style="margin-top:.4rem;font-size:.9rem;color:#555;">
+        Assigned: ${escapeHtml(task.assigned_to || '')}<br/>
+        Due: ${escapeHtml(task.due_date || '')}
+      </div>
+    </div>`;
+  marker.bindPopup(popup);
+  layers[status].addLayer(marker);
+  kdPoints.push({ point: [lat, lng], data: task, markerRef: marker });
+});
+
+const baseMaps = { "OpenStreetMap": osm, "ESRI Satellite": esriSat };
+const overlayMaps = { "Pending": layers.pending, "In Progress": layers.in_progress, "Completed": layers.completed, "Delayed": layers.delayed, "Biliran Island": biliranBoundary };
+L.control.layers(baseMaps, overlayMaps, { collapsed: false }).addTo(map);
+Object.values(layers).forEach(g => map.addLayer(g));
+
+// KD-tree + Haversine functions (unchanged)
+function haversineDistanceMeters(lat1, lon1, lat2, lon2) {
+  const toRad = v => v * Math.PI / 180, R = 6371000;
+  const dLat = toRad(lat2 - lat1), dLon = toRad(lon2 - lon1);
+  const a = Math.sin(dLat/2)**2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon/2)**2;
+  return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+function buildKDTree(points, depth=0) {
+  if (!points.length) return null;
+  const axis = depth % 2; points.sort((a,b)=>a.point[axis]-b.point[axis]);
+  const median = Math.floor(points.length/2);
+  return { point: points[median].point, data: points[median].data, markerRef: points[median].markerRef, axis,
+           left: buildKDTree(points.slice(0, median), depth+1),
+           right: buildKDTree(points.slice(median+1), depth+1) };
+}
+function nearestNeighbors(root, target, N) {
+  const best=[]; function pushBest(item){best.push(item);best.sort((a,b)=>b.dist-a.dist);if(best.length>N)best.pop();}
+  function recurse(node){if(!node)return;
+    const d=haversineDistanceMeters(target[0],target[1],node.point[0],node.point[1]);
+    pushBest({dist:d,node});const diff=target[node.axis]-node.point[node.axis];
+    recurse(diff<=0?node.left:node.right);
+    const testPoint=node.axis===0?[target[0],node.point[1]]:[node.point[0],target[1]];
+    const axisDist=haversineDistanceMeters(target[0],target[1],testPoint[0],testPoint[1]);
+    if(best.length<N||axisDist<best[0].dist)recurse(diff<=0?node.right:node.left);}
+  recurse(root);return best.sort((a,b)=>a.dist-b.dist);
+}
+const kdTree=buildKDTree(kdPoints);
+
+// Highlight Nearest
+let highlightLayer=L.layerGroup().addTo(map);
+function clearHighlights(){highlightLayer.clearLayers();document.getElementById('nearestResults').innerHTML='<p class="text-gray-500 italic">Click on the map to view nearest tasks...</p>';}
+document.getElementById('clearHighlights').addEventListener('click',clearHighlights);
+
+function highlightNearest(list){
+  clearHighlights();const results=[];
+  list.forEach((item,idx)=>{
+    const t=item.node.data;
+    L.circle([t.latitude,t.longitude],{radius:Math.max(40,Math.min(1500,item.dist*0.25)),color:idx===0?'#d97706':'#2563eb',weight:2,fillOpacity:0.08}).addTo(highlightLayer);
+    const numberedIcon=L.divIcon({html:`<div style="background:${idx===0?'#d97706':'#2563eb'};color:#fff;width:24px;height:24px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:12px;">${idx+1}</div>`,className:''});
+    L.marker([t.latitude,t.longitude],{icon:numberedIcon}).addTo(highlightLayer);
+    if(item.node.markerRef)item.node.markerRef.openPopup();
+    results.push({rank:idx+1,title:t.title,project_title:t.project_title,distance_m:Math.round(item.dist)});
+  });
+  let html='<h3 class="text-md font-medium mb-2">Nearest Tasks</h3><ol class="list-decimal list-inside space-y-1">';
+  results.forEach(r=>{html+=`<li><strong>${escapeHtml(r.title)}</strong> — ${r.distance_m.toLocaleString()} m<br><span class="text-gray-600 text-xs">${escapeHtml(r.project_title||'')}</span></li>`;});
+  html+='</ol>';document.getElementById('nearestResults').innerHTML=html;
+}
+
+map.on('click',e=>{
+  const N=parseInt(document.getElementById('nearestCount').value,10)||5;
+  const nearest=nearestNeighbors(kdTree,[e.latlng.lat,e.latlng.lng],N);
+  highlightNearest(nearest);
+});
+(function fitMap(){
+  const pts=kdPoints.map(p=>p.point);
+  if(pts.length)map.fitBounds(L.latLngBounds(pts).pad(0.15));
+  else map.setView(BILIRAN_CENTER,11.5);
+})();
+function escapeHtml(u){if(!u)return '';return String(u).replace(/[&<>"]/g,s=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[s]));}
+</script>
+
+<style>
+  @media (max-width: 1024px) {
+    #map { height: 420px !important; }
+  }
+  .legend-dot {
+    display:inline-block;width:14px;height:14px;border-radius:50%;margin-right:6px;
+  }
+  .legend-line {
+    display:inline-block;width:18px;height:0;border-top:2px solid;margin-right:6px;
+  }
+</style>
+{% endblock %}

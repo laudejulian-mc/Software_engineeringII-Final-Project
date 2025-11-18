@@ -1,0 +1,322 @@
+{% extends "administrator/base.html" %}
+{% load static %}
+
+{% block title %}Tasks{% endblock %}
+{% block nav-tasks %}active-nav{% endblock %}
+{% block page-title %}Tasks Management{% endblock %}
+
+{% block content %}
+<!-- Alpine, jQuery, DataTables -->
+<script src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js" defer></script>
+<script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
+<link href="https://cdn.datatables.net/1.13.4/css/jquery.dataTables.min.css" rel="stylesheet" />
+<script src="https://cdn.datatables.net/1.13.4/js/jquery.dataTables.min.js"></script>
+
+<!-- LeafletJS -->
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+<div class="container mt-2"
+     x-data="taskManager()"
+     x-init="initTable()">
+
+    <!-- Flash Messages -->
+    {% if messages %}
+        {% for message in messages %}
+            <div class="mb-4 p-3 rounded-lg text-white {% if message.tags == 'success' %}bg-green-500{% elif message.tags == 'error' %}bg-red-500{% else %}bg-blue-500{% endif %}">
+                {{ message }}
+            </div>
+        {% endfor %}
+    {% endif %}
+
+    <!-- Add Task Button -->
+    <div class="flex justify-end mb-4">
+        <button @click="openAdd = true; initAdd();"
+                class="bg-blue-600 hover:bg-blue-700 text-white font-medium px-4 py-2 rounded-lg shadow">
+            + Add Task
+        </button>
+    </div>
+
+    <!-- Tasks Table -->
+    <div class="overflow-x-auto bg-white shadow-md rounded-lg p-4">
+        <table id="tasksTable" class="min-w-full text-sm text-left text-gray-600">
+            <thead class="bg-gray-100 text-gray-700">
+                <tr>
+                    <th class="px-4 py-2">#</th>
+                    <th class="px-4 py-2">Project</th>
+                    <th class="px-4 py-2">Title</th>
+                    <th class="px-4 py-2">Assigned To</th>
+                    <th class="px-4 py-2">Due Date</th>
+                    <th class="px-4 py-2">Status</th>
+                    <th class="px-4 py-2 text-center">Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for task in tasks %}
+                <tr>
+                    <td class="px-4 py-2">{{ forloop.counter }}</td>
+                    <td class="px-4 py-2">{{ task.project.project_title }}</td>
+                    <td class="px-4 py-2">{{ task.title }}</td>
+                    <td class="px-4 py-2">{{ task.assigned_to.full_name }}</td>
+                    <td class="px-4 py-2">{{ task.due_date }}</td>
+                    <td class="px-4 py-2 text-center">
+                        {% if task.status == 'pending' %}
+                            <span class="px-2 py-1 rounded-full text-sm bg-yellow-100 text-yellow-800 font-medium">Pending</span>
+                        {% elif task.status == 'in_progress' %}
+                            <span class="px-2 py-1 rounded-full text-sm bg-blue-100 text-blue-800 font-medium">In Progress</span>
+                        {% elif task.status == 'completed' %}
+                            <span class="px-2 py-1 rounded-full text-sm bg-green-100 text-green-800 font-medium">Completed</span>
+                        {% elif task.status == 'delayed' %}
+                            <span class="px-2 py-1 rounded-full text-sm bg-red-100 text-red-800 font-medium">Delayed</span>
+                        {% endif %}
+                    </td>
+                    <td class="px-4 py-2 text-center">
+                        <div class="flex justify-center gap-2">
+                            <!-- View Map -->
+                            <button type="button"
+                                class="px-2 py-1 text-xs text-white bg-green-500 rounded hover:bg-green-600"
+                                @click="openViewMapModal('{{ task.title }}', '{{ task.latitude }}', '{{ task.longitude }}')">
+                                View Map
+                            </button>
+
+                            <!-- Edit -->
+                            <button 
+                                @click="
+                                    editTask = {
+                                        id: '{{ task.id }}',
+                                        project: {{ task.project.id }},
+                                        title: '{{ task.title|escapejs }}',
+                                        description: `{{ task.description|escapejs }}`,
+                                        assigned_to: {{ task.assigned_to.id|default:'null' }},
+                                        due_date: '{{ task.due_date|date:'Y-m-d' }}',
+                                        status: '{{ task.status }}',
+                                        latitude: '{{ task.latitude|default:'' }}',
+                                        longitude: '{{ task.longitude|default:'' }}'
+                                    };
+                                    openEditModal(editTask);
+                                "
+                                class="px-3 py-1 bg-yellow-400 text-white rounded-lg hover:bg-yellow-500"
+                            >
+                                Edit
+                            </button>
+                        </div>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+
+    <!-- Add Modal -->
+    <div x-show="openAdd" x-transition
+         class="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50 overflow-y-auto" x-cloak>
+        <div @click.away="openAdd = false"
+             class="bg-white w-full max-w-2xl p-6 rounded-lg shadow-lg mt-10 mb-10 overflow-y-auto max-h-[90vh]">
+            <h2 class="text-lg font-semibold mb-4">Add Task</h2>
+            <form method="POST" action="{% url 'administrator_task_create_url' %}">
+                {% csrf_token %}
+                <div class="space-y-3">
+                    <div>
+                        <label class="block text-sm font-medium">Project</label>
+                        <select name="project" class="w-full border rounded-lg px-3 py-2" required>
+                            <option value="">Select Project</option>
+                            {% for project in projects %}
+                            <option value="{{ project.id }}">{{ project.project_title }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium">Title</label>
+                        <input type="text" name="title" class="w-full border rounded-lg px-3 py-2" required>
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium">Description</label>
+                        <textarea name="description" class="w-full border rounded-lg px-3 py-2"></textarea>
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium">Assigned To</label>
+                        <select name="assigned_to" class="w-full border rounded-lg px-3 py-2">
+                            <option value="">Select User</option>
+                            {% for user in users %}
+                            <option value="{{ user.id }}">{{ user.full_name }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium">Due Date</label>
+                        <input type="date" name="due_date" class="w-full border rounded-lg px-3 py-2" required>
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium mb-1">Select Location (Click Map)</label>
+                        <div id="addMap" class="w-full h-96 rounded-lg"></div>
+                        <div class="grid grid-cols-2 gap-3 mt-2">
+                            <input type="text" id="addLat" name="latitude" placeholder="Latitude" class="border rounded-lg px-3 py-2">
+                            <input type="text" id="addLng" name="longitude" placeholder="Longitude" class="border rounded-lg px-3 py-2">
+                        </div>
+                    </div>
+
+                    <div class="flex justify-end gap-2 pt-3">
+                        <button type="button" @click="openAdd = false" class="px-4 py-2 bg-gray-200 rounded-lg hover:bg-gray-300">Cancel</button>
+                        <button type="submit" class="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700">Save</button>
+                    </div>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Edit Modal -->
+    <div x-show="openEdit" x-transition
+         class="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50 overflow-y-auto" x-cloak>
+        <div @click.away="openEdit = false"
+             class="bg-white w-full max-w-2xl p-6 rounded-lg shadow-lg mt-10 mb-10 overflow-y-auto max-h-[90vh]">
+            <h2 class="text-lg font-semibold mb-4">Edit Task</h2>
+            <form method="POST" action="{% url 'administrator_task_edit_url' %}">
+                {% csrf_token %}
+                <input type="hidden" name="id" :value="editTask.id">
+                <div class="space-y-3">
+                    <div>
+                        <label class="block text-sm font-medium">Project</label>
+                        <select name="project" x-model="editTask.project" class="w-full border rounded-lg px-3 py-2" required>
+                            <option value="">Select Project</option>
+                            {% for project in projects %}
+                            <option value="{{ project.id }}">{{ project.project_title }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+
+                    <div>
+                        <label class="block text-sm font-medium">Assigned To</label>
+                        <select name="assigned_to" x-model="editTask.assigned_to" class="w-full border rounded-lg px-3 py-2">
+                            <option value="">Select User</option>
+                            {% for user in users %}
+                            <option value="{{ user.id }}">{{ user.full_name }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+
+
+                    <div>
+                        <label class="block text-sm font-medium">Title</label>
+                        <input type="text" name="title" x-model="editTask.title" class="w-full border rounded-lg px-3 py-2" required>
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium">Description</label>
+                        <textarea name="description" x-model="editTask.description" class="w-full border rounded-lg px-3 py-2"></textarea>
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium">Status</label>
+                        <select name="status" x-model="editTask.status" class="w-full border rounded-lg px-3 py-2">
+                            <option value="pending">Pending</option>
+                            <option value="in_progress">In Progress</option>
+                            <option value="completed">Completed</option>
+                            <option value="delayed">Delayed</option>
+                        </select>
+                    </div>
+
+                    <div>
+                        <label class="block text-sm font-medium">Due Date</label>
+                        <input type="date" name="due_date" x-model="editTask.due_date" class="w-full border rounded-lg px-3 py-2" required>
+                    </div>
+
+
+                    <div>
+                        <label class="block text-sm font-medium mb-1">Update Location (Click Map)</label>
+                        <div id="editMap" class="w-full h-64 rounded-lg"></div>
+                        <div class="grid grid-cols-2 gap-3 mt-2">
+                            <input type="text" id="editLat" name="latitude" x-model="editTask.latitude" class="border rounded-lg px-3 py-2">
+                            <input type="text" id="editLng" name="longitude" x-model="editTask.longitude" class="border rounded-lg px-3 py-2">
+                        </div>
+                    </div>
+
+                    <div class="flex justify-end gap-2 pt-3">
+                        <button type="button" @click="openEdit = false" class="px-4 py-2 bg-gray-200 rounded-lg hover:bg-gray-300">Cancel</button>
+                        <button type="submit" class="px-4 py-2 bg-yellow-500 text-white rounded-lg hover:bg-yellow-600">Update</button>
+                    </div>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- View Map Modal -->
+    <div x-show="openViewMap" x-transition
+         class="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50 overflow-y-auto" x-cloak>
+        <div @click.away="openViewMap = false"
+             class="bg-white w-full max-w-2xl p-6 rounded-lg shadow-lg mt-10 mb-10 overflow-y-auto max-h-[90vh]">
+            <h2 class="text-lg font-semibold mb-4" x-text="mapTask.title"></h2>
+            <div id="viewMap" class="w-full h-80 rounded-lg"></div>
+            <div class="flex justify-end mt-4">
+                <button type="button" @click="openViewMap = false" class="px-4 py-2 bg-gray-200 rounded-lg hover:bg-gray-300">Close</button>
+            </div>
+        </div>
+    </div>
+
+</div>
+
+<script>
+function taskManager() {
+    return {
+        openAdd: false,
+        openEdit: false,
+        openViewMap: false,
+        editTask: {},
+        mapTask: {},
+
+        initTable() {
+            $('#tasksTable').DataTable();
+        },
+
+        initAdd() {
+            setTimeout(() => {
+                const map = L.map('addMap').setView([11.5833, 124.4667], 11);
+                L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png').addTo(map);
+                let marker;
+                map.on('click', e => {
+                    const { lat, lng } = e.latlng;
+                    document.getElementById('addLat').value = lat.toFixed(6);
+                    document.getElementById('addLng').value = lng.toFixed(6);
+                    if (marker) map.removeLayer(marker);
+                    marker = L.marker([lat, lng]).addTo(map);
+                });
+                setTimeout(() => map.invalidateSize(), 200);
+            }, 300);
+        },
+
+        openEditModal(task) {
+            this.editTask = task;
+            this.openEdit = true;
+            this.$nextTick(() => this.initEditMap(task.latitude, task.longitude));
+        },
+
+        openViewMapModal(title, lat, lng) {
+            this.mapTask = { title, latitude: lat, longitude: lng };
+            this.openViewMap = true;
+            this.$nextTick(() => this.initViewMap(lat, lng));
+        },
+
+        initEditMap(lat, lng) {
+            const map = L.map('editMap').setView([lat || 11.5833, lng || 124.4667], 11);
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png').addTo(map);
+            let marker;
+            if (lat && lng) marker = L.marker([lat, lng]).addTo(map);
+            map.on('click', e => {
+                const { lat, lng } = e.latlng;
+                document.getElementById('editLat').value = lat.toFixed(6);
+                document.getElementById('editLng').value = lng.toFixed(6);
+                if (marker) map.removeLayer(marker);
+                marker = L.marker([lat, lng]).addTo(map);
+            });
+            setTimeout(() => map.invalidateSize(), 200);
+        },
+
+        initViewMap(lat, lng) {
+            const map = L.map('viewMap').setView([lat || 11.5833, lng || 124.4667], 12);
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png').addTo(map);
+            if (lat && lng) {
+                L.marker([lat, lng]).addTo(map).bindPopup("Task Location").openPopup();
+            }
+            setTimeout(() => map.invalidateSize(), 200);
+        }
+    }
+}
+</script>
+{% endblock %}

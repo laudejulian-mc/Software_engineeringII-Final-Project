@@ -1,0 +1,199 @@
+{% extends "administrator/base.html" %}
+{% load static %}
+
+{% block title %}Budget Management{% endblock %}
+{% block nav-budgets %}active-nav{% endblock %}
+{% block page-title %}Budget Management{% endblock %}
+
+{% block content %}
+<script src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js" defer></script>
+<script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
+<link href="https://cdn.datatables.net/1.13.4/css/jquery.dataTables.min.css" rel="stylesheet" />
+<script src="https://cdn.datatables.net/1.13.4/js/jquery.dataTables.min.js"></script>
+
+<div class="container mt-2" x-data="{ openAdd: false, openEdit: false, editBudget: {} }">
+
+    <!-- Flash Messages -->
+    {% if messages %}
+        {% for message in messages %}
+            <div class="mb-4 p-3 rounded-lg text-white 
+                        {% if message.tags == 'success' %} bg-green-500 
+                        {% elif message.tags == 'error' %} bg-red-500 
+                        {% else %} bg-blue-500 {% endif %}">
+                {{ message }}
+            </div>
+        {% endfor %}
+    {% endif %}
+
+    <!-- Add Budget Button -->
+    <div class="flex justify-end mb-4">
+        <button @click="openAdd = true" class="bg-blue-600 hover:bg-blue-700 text-white font-medium px-4 py-2 rounded-lg shadow">
+            + Add Budget
+        </button>
+    </div>
+
+    <!-- Budgets Table -->
+    <div class="overflow-x-auto bg-white shadow-md rounded-lg p-4">
+        <table id="budgetsTable" class="min-w-full text-sm text-left text-gray-600">
+            <thead class="bg-gray-100 text-gray-700">
+                <tr>
+                    <th class="px-4 py-2">#</th>
+                    <th class="px-4 py-2">Fiscal Year</th>
+                    <th class="px-4 py-2">Fund Source</th>
+                    <th class="px-4 py-2">Total Amount</th>
+                    <th class="px-4 py-2">Remaining Amount</th>
+                    <th class="px-4 py-2">Status</th>
+                    <th class="px-4 py-2 text-center">Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for budget in budgets %}
+                <tr>
+                    <td class="px-4 py-2">{{ forloop.counter }}</td>
+                    <td class="px-4 py-2">{{ budget.fiscal_year }}</td>
+                    <td class="px-4 py-2">{{ budget.fund_source }}</td>
+                    <td class="px-4 py-2">{{ budget.total_amount }}</td>
+                    <td class="px-4 py-2">{{ budget.remaining_amount }}</td>
+                    <td class="px-4 py-2 text-center">
+                        {% if budget.status == 'active' %}
+                            <span class="px-2 py-1 rounded-full text-sm bg-green-100 text-green-800 font-medium">Active</span>
+                        {% elif budget.status == 'exhausted' %}
+                            <span class="px-2 py-1 rounded-full text-sm bg-red-100 text-red-800 font-medium">Exhausted</span>
+                        {% elif budget.status == 'archived' %}
+                            <span class="px-2 py-1 rounded-full text-sm bg-gray-100 text-gray-800 font-medium">Archived</span>
+                        {% endif %}
+                    </td>
+
+                    <td class="px-4 py-2 text-center">
+                        <!-- View Budget Document Button -->
+                        {% if budget.budget_document %}
+                            <a href="{{ budget.budget_document.url }}" target="_blank"
+                            class="px-3 py-1 text-white bg-red-500 rounded hover:bg-red-600 ml-1">
+                                PDF View
+                            </a>
+                        {% else %}
+                            <span class="px-3 py-1 text-gray-400 bg-gray-200 rounded ml-1 cursor-not-allowed">
+                                No Doc
+                            </span>
+                        {% endif %}
+
+                        <!-- Edit Button -->
+                        <button type="button"
+                                class="ml-2 px-3 py-1 text-white bg-yellow-500 rounded hover:bg-yellow-600 editBtn"
+                                data-id="{{ budget.id }}"
+                                data-fiscal_year="{{ budget.fiscal_year }}"
+                                data-fund_source="{{ budget.fund_source }}"
+                                data-total_amount="{{ budget.total_amount }}"
+                                data-remaining_amount="{{ budget.remaining_amount }}"
+                                data-status="{{ budget.status }}">
+                            Edit
+                        </button>                        
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+
+        </table>
+    </div>
+
+    <!-- Add Budget Modal -->
+    <div x-show="openAdd" x-transition class="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50 overflow-y-auto" x-cloak>
+        <div @click.away="openAdd = false" class="bg-white w-full max-w-2xl p-6 rounded-lg shadow-lg mt-10 mb-10 overflow-y-auto max-h-[90vh]">
+            <h2 class="text-lg font-semibold mb-4">Add Budget</h2>
+            <form method="POST" action="{% url 'administrator_budgets_add_url' %}" enctype="multipart/form-data" class="space-y-3">
+                {% csrf_token %}
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label class="block text-sm font-medium">Fiscal Year</label>
+                        <input type="number" name="fiscal_year" class="w-full border rounded-lg px-3 py-2" required>
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium">Fund Source</label>
+                        <input type="text" name="fund_source" class="w-full border rounded-lg px-3 py-2" required>
+                    </div>
+                </div>
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label class="block text-sm font-medium">Total Amount</label>
+                        <input type="number" step="0.01" name="total_amount" class="w-full border rounded-lg px-3 py-2" required>
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium">Remaining Amount</label>
+                        <input type="number" step="0.01" name="remaining_amount" class="w-full border rounded-lg px-3 py-2">
+                    </div>
+                </div>
+                <div>
+                    <label class="block text-sm font-medium">Budget Document</label>
+                    <input type="file" name="budget_document" class="w-full border rounded-lg px-3 py-2">
+                </div>
+                <div class="flex justify-end gap-2 pt-3">
+                    <button type="button" @click="openAdd = false" class="px-4 py-2 bg-gray-200 rounded-lg hover:bg-gray-300">Cancel</button>
+                    <button type="submit" class="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700">Save</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Edit Budget Modal -->
+    <div x-show="openEdit" x-transition class="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50 overflow-y-auto" x-cloak>
+        <div @click.away="openEdit = false" class="bg-white w-full max-w-2xl p-6 rounded-lg shadow-lg mt-10 mb-10 overflow-y-auto max-h-[90vh]">
+            <h2 class="text-lg font-semibold mb-4">Edit Budget</h2>
+            <form method="POST" :action="`/administrator/budgets/update/${editBudget.id}/`" enctype="multipart/form-data" class="space-y-3">
+                {% csrf_token %}
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label class="block text-sm font-medium">Fiscal Year</label>
+                        <input type="number" name="fiscal_year" x-model="editBudget.fiscal_year" class="w-full border rounded-lg px-3 py-2" required>
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium">Fund Source</label>
+                        <input type="text" name="fund_source" x-model="editBudget.fund_source" class="w-full border rounded-lg px-3 py-2" required>
+                    </div>
+                </div>
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label class="block text-sm font-medium">Total Amount</label>
+                        <input type="number" step="0.01" name="total_amount" x-model="editBudget.total_amount" class="w-full border rounded-lg px-3 py-2" required>
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium">Remaining Amount</label>
+                        <input type="number" step="0.01" name="remaining_amount" x-model="editBudget.remaining_amount" class="w-full border rounded-lg px-3 py-2">
+                    </div>
+                </div>
+                <div>
+                    <label class="block text-sm font-medium">Budget Document</label>
+                    <input type="file" name="budget_document" class="w-full border rounded-lg px-3 py-2">
+                </div>
+                <div class="flex justify-end gap-2 pt-3">
+                    <button type="button" @click="openEdit = false" class="px-4 py-2 bg-gray-200 rounded-lg hover:bg-gray-300">Cancel</button>
+                    <button type="submit" class="px-4 py-2 bg-yellow-500 text-white rounded-lg hover:bg-yellow-600">Update</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+</div>
+
+<script>
+$(document).ready(function () {
+    $('#budgetsTable').DataTable();
+
+    document.querySelectorAll('.editBtn').forEach(button => {
+        button.addEventListener('click', function () {
+            const root = document.querySelector('[x-data]');
+            const alpine = Alpine.$data(root);
+
+            alpine.editBudget = {
+                id: this.dataset.id,
+                fiscal_year: this.dataset.fiscal_year,
+                fund_source: this.dataset.fund_source,
+                total_amount: this.dataset.total_amount,
+                remaining_amount: this.dataset.remaining_amount,
+                status: this.dataset.status,
+            };
+            alpine.openEdit = true;
+        });
+    });
+});
+</script>
+{% endblock %}
